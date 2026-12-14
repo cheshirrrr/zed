@@ -39,24 +39,35 @@ impl HighlightedLabel {
     }
 
     /// Constructs a label with the given byte ranges highlighted.
-    /// Assumes that the highlight ranges are valid UTF-8 byte positions.
+    /// Out-of-bounds endpoints are clamped to the label length, non-boundary
+    /// starts advance to the next UTF-8 character boundary, and overlapping or
+    /// unsorted ranges are normalized into sorted, unique byte indices.
     pub fn from_ranges(
         label: impl Into<SharedString>,
         highlight_ranges: Vec<Range<usize>>,
     ) -> Self {
         let label = label.into();
-        let highlight_indices = highlight_ranges
-            .iter()
-            .flat_map(|range| {
-                let mut indices = Vec::new();
-                let mut index = range.start;
-                while index < range.end {
-                    indices.push(index);
-                    index += label[index..].chars().next().map_or(0, |c| c.len_utf8());
-                }
-                indices
-            })
-            .collect();
+        let label_len = label.len();
+        let mut highlight_indices = Vec::new();
+
+        for range in highlight_ranges {
+            let end = range.end.min(label_len);
+            let mut index = range.start.min(end);
+            while index < end && !label.is_char_boundary(index) {
+                index += 1;
+            }
+
+            while index < end {
+                highlight_indices.push(index);
+                let Some(character) = label[index..].chars().next() else {
+                    break;
+                };
+                index += character.len_utf8();
+            }
+        }
+
+        highlight_indices.sort_unstable();
+        highlight_indices.dedup();
 
         Self {
             base: LabelLike::new(),
@@ -387,5 +398,34 @@ mod tests {
         // unless the caller asked for a single line.
         let label = HighlightedLabel::new("a\nb", vec![0]);
         assert_eq!(label.text(), "a\nb");
+    }
+
+    #[test]
+    fn test_from_ranges_clamps_out_of_bounds_and_empty_ranges() {
+        let clamped = HighlightedLabel::from_ranges("hello", vec![2..100]);
+        assert_eq!(clamped.highlight_indices(), &[2, 3, 4]);
+
+        let out_of_bounds = HighlightedLabel::from_ranges("hello", vec![10..20, 4..2, 3..3]);
+        assert!(out_of_bounds.highlight_indices().is_empty());
+    }
+
+    #[test]
+    fn test_from_ranges_normalizes_overlapping_and_unsorted_ranges() {
+        let label = HighlightedLabel::from_ranges("abcdef", vec![3..5, 1..4]);
+        assert_eq!(label.highlight_indices(), &[1, 2, 3, 4]);
+
+        let merged = highlight_ranges(
+            label.text(),
+            label.highlight_indices(),
+            HighlightStyle::default(),
+        );
+        assert_eq!(merged.len(), 1);
+        assert_eq!(merged[0].0, 1..5);
+    }
+
+    #[test]
+    fn test_from_ranges_handles_multibyte_utf8_boundaries() {
+        let label = HighlightedLabel::from_ranges("αβγ", vec![1..5]);
+        assert_eq!(label.highlight_indices(), &[2, 4]);
     }
 }
