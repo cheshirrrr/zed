@@ -23,6 +23,9 @@ impl HighlightedMatch {
         let mut text = String::new();
         let mut highlight_positions = Vec::new();
         for component in components {
+            if component.text.is_empty() {
+                continue;
+            }
             if !first {
                 text.push_str(separator);
                 byte_offset += separator.len();
@@ -33,6 +36,10 @@ impl HighlightedMatch {
                 component
                     .highlight_positions
                     .iter()
+                    .copied()
+                    .filter(|&position| {
+                        position < component.text.len() && component.text.is_char_boundary(position)
+                    })
                     .map(|position| position + byte_offset),
             );
             text.push_str(&component.text);
@@ -130,5 +137,73 @@ mod tests {
             joined.highlight_positions,
             joined.text
         );
+    }
+
+    #[test]
+    fn join_skips_empty_components_without_extra_separators() {
+        let components = [
+            HighlightedMatch {
+                text: String::new(),
+                highlight_positions: vec![0],
+                color: Color::Default,
+            },
+            HighlightedMatch {
+                text: "src".to_string(),
+                highlight_positions: vec![0],
+                color: Color::Default,
+            },
+            HighlightedMatch {
+                text: String::new(),
+                highlight_positions: vec![],
+                color: Color::Default,
+            },
+            HighlightedMatch {
+                text: "main.rs".to_string(),
+                highlight_positions: vec![0, 4],
+                color: Color::Default,
+            },
+            HighlightedMatch {
+                text: String::new(),
+                highlight_positions: vec![],
+                color: Color::Default,
+            },
+        ];
+
+        let joined = HighlightedMatch::join(components.into_iter(), " / ");
+        assert_eq!(joined.text, "src / main.rs");
+        assert_eq!(joined.highlight_positions, vec![0, 6, 10]);
+    }
+
+    #[test]
+    fn join_filters_invalid_highlight_positions() {
+        let component = HighlightedMatch {
+            text: "αβ".to_string(),
+            highlight_positions: vec![0, 1, 2, 4, 10],
+            color: Color::Default,
+        };
+
+        let joined = HighlightedMatch::join([component].into_iter(), ", ");
+        assert_eq!(joined.text, "αβ");
+        assert_eq!(joined.highlight_positions, vec![0, 2]);
+    }
+
+    #[test]
+    fn join_with_all_empty_components_returns_empty() {
+        let components = [
+            HighlightedMatch {
+                text: String::new(),
+                highlight_positions: vec![],
+                color: Color::Default,
+            },
+            HighlightedMatch {
+                text: String::new(),
+                highlight_positions: vec![],
+                color: Color::Default,
+            },
+        ];
+
+        let joined = HighlightedMatch::join(components.into_iter(), ", ");
+        assert!(joined.text.is_empty());
+        assert!(joined.highlight_positions.is_empty());
     }
 }
