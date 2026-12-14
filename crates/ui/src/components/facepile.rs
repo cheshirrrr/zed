@@ -31,6 +31,7 @@ use super::Avatar;
 pub struct Facepile {
     base: Div,
     faces: SmallVec<[AnyElement; 2]>,
+    max_faces: Option<usize>,
 }
 
 impl Facepile {
@@ -41,7 +42,30 @@ impl Facepile {
 
     /// Creates a new facepile with the given faces.
     pub fn new(faces: SmallVec<[AnyElement; 2]>) -> Self {
-        Self { base: div(), faces }
+        Self {
+            base: div(),
+            faces,
+            max_faces: None,
+        }
+    }
+
+    /// Limits the number of rendered faces and displays a `+N` badge for any remaining faces.
+    pub fn max_faces(mut self, max_faces: usize) -> Self {
+        self.max_faces = Some(max_faces);
+        self
+    }
+
+    /// Returns the number of hidden faces when `max_faces` is exceeded.
+    pub fn overflow_count(&self) -> usize {
+        self.visible_and_overflow_counts().1
+    }
+
+    fn visible_and_overflow_counts(&self) -> (usize, usize) {
+        let total = self.faces.len();
+        match self.max_faces {
+            Some(limit) if total > limit => (limit, total - limit),
+            _ => (total, 0),
+        }
     }
 }
 
@@ -63,13 +87,35 @@ impl Facepile {
 }
 
 impl RenderOnce for Facepile {
-    fn render(self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
+    fn render(mut self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let (visible_count, overflow_count) = self.visible_and_overflow_counts();
+        self.faces.truncate(visible_count);
+
         // Lay the faces out in reverse so they overlap in the desired order (left to right, front to back)
         self.base
             .flex()
             .flex_row_reverse()
             .items_center()
             .justify_start()
+            .when(overflow_count > 0, |this| {
+                this.child(
+                    h_flex()
+                        .when(visible_count > 0, |div| div.ml_neg_1())
+                        .px_1()
+                        .h_4()
+                        .rounded_full()
+                        .items_center()
+                        .justify_center()
+                        .border_1()
+                        .border_color(cx.theme().colors().border)
+                        .bg(cx.theme().colors().element_background)
+                        .child(
+                            Label::new(format!("+{overflow_count}"))
+                                .size(LabelSize::XSmall)
+                                .color(Color::Muted),
+                        ),
+                )
+            })
             .children(
                 self.faces
                     .into_iter()
@@ -125,8 +171,58 @@ impl Component for Facepile {
                         )
                         .into_any_element(),
                     ),
+                    single_example(
+                        "With Overflow Limit",
+                        Facepile::new(
+                            EXAMPLE_FACES
+                                .iter()
+                                .map(|&url| Avatar::new(url).into_any_element())
+                                .collect(),
+                        )
+                        .max_faces(3)
+                        .into_any_element(),
+                    ),
                 ],
             )])
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_facepile(count: usize) -> Facepile {
+        let faces = (0..count).map(|_| div().into_any_element()).collect();
+        Facepile::new(faces)
+    }
+
+    #[test]
+    fn test_unlimited_facepile_has_no_overflow() {
+        let facepile = sample_facepile(5);
+        assert_eq!(facepile.visible_and_overflow_counts(), (5, 0));
+        assert_eq!(facepile.overflow_count(), 0);
+    }
+
+    #[test]
+    fn test_max_faces_truncates_and_counts_overflow() {
+        let facepile = sample_facepile(6).max_faces(4);
+        assert_eq!(facepile.visible_and_overflow_counts(), (4, 2));
+        assert_eq!(facepile.overflow_count(), 2);
+
+        let exact_fit = sample_facepile(4).max_faces(4);
+        assert_eq!(exact_fit.visible_and_overflow_counts(), (4, 0));
+
+        let under_limit = sample_facepile(2).max_faces(4);
+        assert_eq!(under_limit.visible_and_overflow_counts(), (2, 0));
+    }
+
+    #[test]
+    fn test_max_faces_zero_and_empty_facepile() {
+        let zero_limit = sample_facepile(3).max_faces(0);
+        assert_eq!(zero_limit.visible_and_overflow_counts(), (0, 3));
+
+        let empty = Facepile::empty().max_faces(3);
+        assert_eq!(empty.visible_and_overflow_counts(), (0, 0));
     }
 }
